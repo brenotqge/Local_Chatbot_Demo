@@ -1,0 +1,1 @@
+"""Service layer for orchestrating indexing and chat operations."""

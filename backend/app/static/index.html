@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Local RAG Test UI</title>
+  <link rel="stylesheet" href="./styles.css"/>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">Local RAG</div>
+        <div class="brand-sub">Static test UI</div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <div>
+            <div class="label">Session</div>
+            <div class="mono" id="sessionId"></div>
+          </div>
+          <button class="btn secondary" id="newSessionBtn">New</button>
+        </div>
+        <div class="row gap">
+          <button class="btn" id="healthBtn">Check backend</button>
+          <span id="healthDot" class="dot down" title="backend status"></span>
+        </div>
+        <div class="hint">
+          This UI uses <span class="mono">session_id == user_id</span> for convenience.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <div class="label">Documents</div>
+          <div class="row gap">
+            <button class="btn secondary" id="refreshDocsBtn">Refresh</button>
+            <button class="btn danger" id="deleteAllDocsBtn">Delete all</button>
+          </div>
+        </div>
+
+        <div id="dropzone" class="dropzone">
+          <div class="drop-title">Drag & drop files here</div>
+          <div class="drop-sub">or</div>
+          <label class="btn secondary" for="fileInput">Choose files</label>
+          <input id="fileInput" type="file" multiple />
+          <div class="drop-sub">Uploads to <span class="mono">POST /docs/upload</span></div>
+        </div>
+
+        <div id="docsList" class="list"></div>
+      </div>
+
+      <div class="card small">
+        <div class="label">Notes</div>
+        <div class="hint">
+          Swagger UI moved to <span class="mono">/api/docs</span> so <span class="mono">GET /docs</span> can return JSON.
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <div class="title">Chat</div>
+          <div class="sub">Uses <span class="mono">POST /chat/stream</span> (SSE) with fallback to <span class="mono">POST /chat</span>.</div>
+        </div>
+        <div class="row gap">
+          <label class="row gap small">
+            <input type="checkbox" id="forceRagChk" />
+            Force RAG
+          </label>
+          <button class="btn secondary" id="clearChatBtn">Clear</button>
+        </div>
+      </header>
+
+      <section id="chatLog" class="chat"></section>
+
+      <footer class="composer">
+        <textarea id="messageInput" placeholder="Type a message. Enter to send, Shift+Enter for newline."></textarea>
+        <button class="btn" id="sendBtn">Send</button>
+      </footer>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
