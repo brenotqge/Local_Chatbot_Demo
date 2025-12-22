@@ -1,93 +1,209 @@
-# Prototipo01
+# Local Chatbot Demo (RAG) — FastAPI + Haystack + Qdrant + Ollama (Docker)
 
+This repository is a **portfolio/demo project** for a **local chatbot with Retrieval-Augmented Generation (RAG)** running entirely on your machine.
 
+It is configured to run **CPU-first with small Ollama models**, so it can run on most laptops/desktops. The system is implemented in a **modular way**, making it easy to **swap generation/embedding models** and later **move to GPU** (primarily by updating the Ollama container configuration).
 
-## Getting started
+---
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Stack
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- **Backend**: FastAPI + Haystack (RAG pipelines)
+- **LLM + Embeddings**: Ollama
+- **Vector DB**: Qdrant
+- **Deployment**: Docker Compose
 
-## Add your files
+Services in `docker-compose.yml`:
+- `ollama` on `http://localhost:11434`
+- `qdrant` on `http://localhost:6333`
+- `rag_api` on `http://localhost:8000`
 
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+---
 
-```
-cd existing_repo
-git remote add origin https://git.presidencia.gov.br/cgdes/sistemas/prototipo01.git
-git branch -M develop
-git push -uf origin develop
-```
+## How RAG works here (high-level)
 
-## Integrate with your tools
+1. **Upload docs** → backend converts + splits into chunks → generates embeddings via Ollama → stores vectors in Qdrant.
+2. **Ask a question** → backend embeds your query → retrieves relevant chunks from Qdrant → builds a context prompt → generates an answer via Ollama.
 
-- [ ] [Set up project integrations](https://git.presidencia.gov.br/cgdes/sistemas/prototipo01/-/settings/integrations)
+---
 
-## Collaborate with your team
+## Prerequisites
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- **Docker** and **Docker Compose**
+  - Docker Desktop (Windows/macOS) or Docker Engine (Linux)
+- Recommended: **8GB+ RAM** (CPU inference)
 
-## Test and Deploy
+---
 
-Use the built-in continuous integration in GitLab.
+## Quickstart (Docker)
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+### 1) Clone
+```bash
+git clone https://github.com/<YOUR_USER>/<YOUR_REPO>.git
+cd <YOUR_REPO>
+2) Configure .env
+This project uses a root .env file read by Docker Compose.
 
-***
+Create (or edit) .env:
 
-# Editing this README
+env
+Copiar código
+GENERATION_MODEL=llama3.2:3b
+EMBEDDING_MODEL=embeddinggemma:300m
+OLLAMA_BASE_URL=http://ollama:11434
+QDRANT_HOST=qdrant
+QDRANT_PORT=6333
+QDRANT_COLLECTION=documents
+Important:
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Do not commit .env (it should be in .gitignore).
 
-## Suggestions for a good README
+3) Start
+bash
+Copiar código
+docker compose up --build
+The custom Ollama image will automatically pull the required models using:
+OLLAMA_REQUIRED_MODELS=<GENERATION_MODEL>,<EMBEDDING_MODEL>
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+4) Open the backend
+Health check: http://localhost:8000/health
 
-## Name
-Choose a self-explaining name for your project.
+Swagger API docs: http://localhost:8000/docs
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+Static UI (if enabled): http://localhost:8000/ui/
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+Changing models
+This project is model-agnostic: you can change models by editing .env and restarting.
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+Change generation model
+Update:
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+env
+Copiar código
+GENERATION_MODEL=<your-chat-model>
+Examples:
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+llama3.2:3b (default, CPU-friendly)
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+llama3.1:8b (heavier, better quality, recommended with GPU)
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+Change embedding model
+Update:
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+env
+Copiar código
+EMBEDDING_MODEL=<your-embedding-model>
+Example:
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+embeddinggemma:300m (default, CPU-friendly)
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+Apply changes
+bash
+Copiar código
+docker compose up --build
+Important: re-index when changing the embedding model
+If you change EMBEDDING_MODEL, your stored vectors no longer match the new embedding space. You should re-index your documents.
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+Fastest dev reset:
 
-## License
-For open source projects, say how it is licensed.
+bash
+Copiar código
+docker compose down -v
+docker compose up --build
+Then upload your documents again.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Chunking settings (CPU performance)
+On CPU, slow responses/timeouts are usually caused by large prompts. Chunking strongly affects prompt size.
+
+Recommended CPU chunking (you can set these in docker-compose.yml under rag_api.environment):
+
+yaml
+Copiar código
+- PREPROCESSOR_SPLIT_LENGTH=200
+- PREPROCESSOR_SPLIT_OVERLAP=30
+- PREPROCESSOR_SPLIT_BY=word
+After changing chunking, re-upload documents (existing vectors were created using the previous chunking settings).
+
+GPU support (later upgrade)
+GPU acceleration mainly applies to the Ollama container. The backend usually does not need major changes.
+
+1) Host requirements
+NVIDIA GPU + drivers installed
+
+NVIDIA Container Toolkit installed (Linux) or Docker Desktop GPU support (Windows/WSL2, if available)
+
+2) Enable GPU for Ollama in Docker Compose
+Add GPU configuration to the ollama service in docker-compose.yml. One of these patterns will work depending on your Docker/Compose version:
+
+Option A (Compose device reservations)
+
+yaml
+Copiar código
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+Option B (device requests)
+
+yaml
+Copiar código
+services:
+  ollama:
+    device_requests:
+      - driver: nvidia
+        count: all
+        capabilities: ["gpu"]
+3) Switch to larger models (optional)
+Once GPU is enabled, you can increase model size:
+
+env
+Copiar código
+GENERATION_MODEL=llama3.1:8b
+EMBEDDING_MODEL=embeddinggemma:300m
+Then restart:
+
+bash
+Copiar código
+docker compose up --build
+Troubleshooting
+RAG is slow or times out during generation
+Common causes:
+
+chunks are too large
+
+too many retrieved chunks are injected into the prompt (RAG_TOP_K)
+
+Fixes:
+
+reduce chunk size (PREPROCESSOR_SPLIT_LENGTH)
+
+reduce retrieval count:
+
+in docker-compose.yml you currently have RAG_TOP_K=5 under rag_api
+
+try RAG_TOP_K=2 or 3 for CPU
+
+Documents upload but answers ignore them
+Check:
+
+Qdrant is healthy (http://localhost:6333)
+
+indexing logs show documents were written
+
+you are chatting under the same session/user context used during upload (depending on the UI)
+
+Repo hygiene / security
+Do not commit:
+
+.env / *.env
+
+certificates or keys (certs/, *.pem, *.crt, *.key)
+
+runtime volumes/data directories (qdrant_storage/, uploads/, etc.)
+
+node artifacts (node_modules/, dist/, .vite/)
