@@ -38,9 +38,7 @@ Services in `docker-compose.yml`:
 ## Quickstart (Docker)
 
 ### 1) Clone
-```bash
-git clone https://github.com/<YOUR_USER>/<YOUR_REPO>.git
-cd <YOUR_REPO>
+CLone the repository
 2) Configure .env
 This project uses a root .env file read by Docker Compose.
 
@@ -196,14 +194,3 @@ Qdrant is healthy (http://localhost:6333)
 indexing logs show documents were written
 
 you are chatting under the same session/user context used during upload (depending on the UI)
-
-Repo hygiene / security
-Do not commit:
-
-.env / *.env
-
-certificates or keys (certs/, *.pem, *.crt, *.key)
-
-runtime volumes/data directories (qdrant_storage/, uploads/, etc.)
-
-node artifacts (node_modules/, dist/, .vite/)
