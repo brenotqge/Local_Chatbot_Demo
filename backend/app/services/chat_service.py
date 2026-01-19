@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
+import base64
 
 from haystack.dataclasses import ChatMessage
 from haystack_integrations.components.generators.ollama import OllamaChatGenerator
@@ -81,15 +82,85 @@ def _parse_history_item(item: Any) -> Optional[Tuple[str, str]]:
     return ("user", _safe_str(item))
 
 
-def _filters_for_session(user_id: Optional[str], session_id: str) -> Dict[str, Any]:
+def _decode_group_ids(group_ids: List[str]) -> List[str]:
+    """
+    Your /docs endpoint returns IDs like:
+      group:<session_id>:<user_id>:<base64url(source_file)>
+
+    We decode them back into source_file names so we can filter:
+      meta.source_file == "<decoded name>"
+    """
+
+    def _b64d(s: str) -> str:
+        pad = "=" * ((4 - (len(s) % 4)) % 4)
+        return base64.urlsafe_b64decode((s + pad).encode("ascii")).decode("utf-8")
+
+    out: List[str] = []
+    seen = set()
+
+    for gid in group_ids or []:
+        if not isinstance(gid, str) or not gid.startswith("group:"):
+            continue
+        parts = gid.split(":", 3)
+        if len(parts) != 4:
+            continue
+
+        _, _session, _user, b64name = parts
+        try:
+            name = _b64d(b64name)
+        except Exception:
+            continue
+
+        if name and name not in seen:
+            out.append(name)
+            seen.add(name)
+
+    return out
+
+def _selected_file_ids(doc_groups: Optional[List[str]]) -> List[str]:
+    out: List[str] = []
+    seen = set()
+    for x in doc_groups or []:
+        if not isinstance(x, str):
+            continue
+        if x.startswith("legacy:") or x.startswith("group:"):
+            continue
+        if x not in seen:
+            out.append(x)
+            seen.add(x)
+    return out
+
+
+def _filters_for_session(
+    user_id: Optional[str],
+    session_id: str,
+    doc_groups: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
     Haystack filter dict targeting Qdrant payload fields.
-    We filter on meta.session_id always, and meta.user_id if provided.
+    Base: meta.session_id always, meta.user_id if provided.
+    If doc_groups is provided and non-empty, restrict to the selected source files.
     """
-    conditions = [{"field": "meta.session_id", "operator": "==", "value": session_id}]
+    conditions: List[Dict[str, Any]] = [
+        {"field": "meta.session_id", "operator": "==", "value": session_id}
+    ]
     if user_id:
         conditions.append({"field": "meta.user_id", "operator": "==", "value": user_id})
+
+        file_ids = _selected_file_ids(doc_groups)
+        if file_ids:
+            conditions.append(
+                {
+                    "operator": "OR",
+                    "conditions": [
+                        {"field": "meta.file_id", "operator": "==", "value": fid}
+                        for fid in file_ids
+                    ],
+                }
+            )
+
     return {"operator": "AND", "conditions": conditions}
+
 
 
 class ChatService:
@@ -111,6 +182,7 @@ class ChatService:
         self.document_store = document_store
         self.system_prompt = system_prompt
 
+
     async def handle_chat(
         self,
         message: str,
@@ -118,6 +190,7 @@ class ChatService:
         session_id: Optional[str] = None,
         history: Optional[Any] = None,
         use_rag: Optional[bool] = None,
+        doc_groups: Optional[List[str]] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         msg = _safe_str(message).strip()
@@ -126,28 +199,46 @@ class ChatService:
         # Only treat use_rag=True as a force/hint. Ignore False.
         force_rag = (use_rag is True)
 
-        rag_active = await self._is_rag_active(user_id=user_id, session_id=session_id)
-
+        # If no pipeline, always direct
         if self.rag_pipeline is None:
             logger.info("[CHAT] No rag_pipeline configured => DIRECT")
             return await self._handle_direct_chat(message=msg, history=history)
 
+        # If client explicitly says "no docs selected", force DIRECT
+        if doc_groups is not None and len(doc_groups) == 0:
+            logger.info("[CHAT] doc_groups=[] => forcing DIRECT")
+            return await self._handle_direct_chat(message=msg, history=history)
+
+        # IMPORTANT: rag_active should reflect the selected set (if provided)
+        rag_active = await self._is_rag_active(user_id=user_id, session_id=session_id, doc_groups=doc_groups)
+
         if force_rag:
             logger.info("[CHAT] use_rag=True => attempting RAG (rag_active=%s)", rag_active)
             return await self._handle_rag_chat(
-                message=msg, history=history, user_id=user_id, session_id=session_id, **kwargs
+                message=msg,
+                history=history,
+                user_id=user_id,
+                session_id=session_id,
+                doc_groups=doc_groups,
+                **kwargs,
             )
 
         if rag_active:
-            logger.info("[CHAT] Auto-selected RAG (docs exist for session_id=%s)", session_id)
+            logger.info("[CHAT] Auto-selected RAG (docs exist for session_id=%s, selection=%s)", session_id, bool(doc_groups))
             return await self._handle_rag_chat(
-                message=msg, history=history, user_id=user_id, session_id=session_id, **kwargs
+                message=msg,
+                history=history,
+                user_id=user_id,
+                session_id=session_id,
+                doc_groups=doc_groups,
+                **kwargs,
             )
 
-        logger.info("[CHAT] Auto-selected DIRECT (no docs for session_id=%s)", session_id)
+        logger.info("[CHAT] Auto-selected DIRECT (no docs for session_id=%s, selection=%s)", session_id, bool(doc_groups))
         return await self._handle_direct_chat(message=msg, history=history)
 
-    async def _is_rag_active(self, user_id: Optional[str], session_id: Optional[str]) -> bool:
+
+    async def _is_rag_active(self, user_id: Optional[str], session_id: Optional[str], doc_groups: Optional[List[str]] = None) -> bool:
         """
         Prefer filter_documents(filters=...) which is widely supported.
         Returns True if at least one Document exists for this session.
@@ -155,7 +246,7 @@ class ChatService:
         if not session_id or self.document_store is None:
             return False
 
-        filters = _filters_for_session(user_id=user_id, session_id=session_id)
+        filters = _filters_for_session(user_id=user_id, session_id=session_id, doc_groups=doc_groups)
 
         try:
             if hasattr(self.document_store, "filter_documents"):
@@ -203,12 +294,13 @@ class ChatService:
         history: Optional[Any],
         user_id: Optional[str],
         session_id: Optional[str],
+        doc_groups: Optional[List[str]] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         if self.rag_pipeline is None:
             return await self._handle_direct_chat(message=message, history=history)
 
-        filters = _filters_for_session(user_id=user_id, session_id=session_id) if session_id else None
+        filters = _filters_for_session(user_id=user_id, session_id=session_id, doc_groups=doc_groups) if session_id else None
 
         payload_base = {
             "text_embedder": {"text": message},

@@ -8,6 +8,7 @@ interface DocumentsDrawerProps {
   onUpload: (files: FileList) => void;
   onDelete: (docId: string) => void;
   onReindex: () => void;
+  onToggleSelected: (docId: string, selected: boolean) => void;
   disabled: boolean;
 }
 
@@ -24,6 +25,7 @@ const DocumentsDrawer: React.FC<DocumentsDrawerProps> = ({
   onUpload,
   onDelete,
   onReindex,
+  onToggleSelected,
   disabled,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -69,16 +71,27 @@ const DocumentsDrawer: React.FC<DocumentsDrawerProps> = ({
               {documents.map((doc) => (
                 <li
                   key={doc.id}
-                  className="border rounded p-2 flex justify-between items-center text-sm"
+                  className="border border-gray-200 rounded-xl p-3 flex gap-3 items-center text-sm bg-white"
                 >
+                  <input
+                    type="checkbox"
+                    checked={!!doc.selected}
+                    onChange={(e) => onToggleSelected(doc.id, e.target.checked)}
+                    disabled={disabled}
+                    className="h-4 w-4"
+                    title="Use this document in this conversation"
+                  />
+
                   <div className="flex-1 overflow-hidden">
                     <div className="font-medium truncate">{doc.name}</div>
                     <div className="text-xs text-gray-500">{doc.status}</div>
                   </div>
+
                   <button
                     onClick={() => onDelete(doc.id)}
-                    className="text-red-600 hover:text-red-800 ml-2"
+                    className="text-red-600 hover:text-red-800 ml-2 disabled:opacity-50"
                     disabled={disabled}
+                    title="Delete"
                   >
                     🗑️
                   </button>

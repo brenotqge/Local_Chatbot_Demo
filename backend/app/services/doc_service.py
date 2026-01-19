@@ -10,7 +10,8 @@ Fixes:
 
 import os
 import time
-import logging
+import logg
+import uuid
 from typing import List, Dict, Any, Optional
 
 from fastapi import UploadFile, HTTPException
@@ -59,6 +60,7 @@ class DocumentService:
         for upload in files:
             contents = await upload.read()
             orig_name = os.path.basename(upload.filename or "upload.bin")
+            file_id = str(uuid.uuid4())
             path = os.path.join(self.temp_dir, f"{session_id}_{user_id}_{orig_name}")
 
             with open(path, "wb") as out:
@@ -70,6 +72,9 @@ class DocumentService:
                     "user_id": user_id,
                     "session_id": session_id,
                     "source_file": orig_name,
+                    "file_id": file_id,
+                    "file_name": orig_name,
+                    "uploaded_at": time.time(),
                 }
             )
 

@@ -1,6 +1,6 @@
 # Local Chatbot Demo (RAG) — FastAPI + Haystack + Qdrant + Ollama (Docker)
 
-This repository is a **portfolio/demo project** for a **local chatbot with Retrieval-Augmented Generation (RAG)** running entirely on your machine.
+This repository is a **demo project** for a **local chatbot with Retrieval-Augmented Generation (RAG)** running entirely on your machine.
 
 It is configured to run **CPU-first with small Ollama models**, so it can run on most laptops/desktops. The system is implemented in a **modular way**, making it easy to **swap generation/embedding models** and later **move to GPU** (primarily by updating the Ollama container configuration).
 

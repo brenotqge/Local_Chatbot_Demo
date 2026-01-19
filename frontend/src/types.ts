@@ -20,7 +20,11 @@ export interface Document {
   size: number;
   status: 'pending' | 'indexed' | 'failed';
   chunks?: number;
+
+  // NEW (client-side only)
+  selected?: boolean;
 }
+
 
 export interface Conversation {
   id: string;

@@ -1,4 +1,5 @@
 import { Source, Document } from '../types';
+import { getOrCreateUserId } from './storage';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -36,21 +37,31 @@ async function parseJsonOrThrow(res: Response): Promise<any> {
   throw new Error(`Expected JSON but got content-type="${ct}". Body: ${text.slice(0, 300)}`);
 }
 
-function buildChatBody(conversationId: string, message: string) {
-  return {
+function buildChatBody(conversationId: string, message: string, docGroups?: string[]) {
+  const userId = getOrCreateUserId();
+  const body: any = {
     message,
-    user_id: conversationId,
+    user_id: userId,
     session_id: conversationId,
     history: [] as any[],
-    // IMPORTANT: do not send use_rag; backend decides automatically.
   };
+
+  // If provided, send selection explicitly:
+  // - [] means "use none" (direct)
+  // - non-empty means "use only these"
+  if (docGroups !== undefined) {
+    body.doc_groups = docGroups;
+  }
+
+  return body;
 }
 
-export async function chat(conversationId: string, message: string): Promise<ChatResponse> {
+
+export async function chat(conversationId: string, message: string, docGroups?: string[]): Promise<ChatResponse> {
   const res = await fetch(`${API_BASE}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildChatBody(conversationId, message)),
+    body: JSON.stringify(buildChatBody(conversationId, message, docGroups)),
   });
 
   if (!res.ok) {
@@ -68,6 +79,7 @@ export async function chat(conversationId: string, message: string): Promise<Cha
 export async function* chatStream(
   conversationId: string,
   message: string,
+  docGroups?: string[],
 ): AsyncGenerator<string, { sources: Source[] }, undefined> {
   const response = await fetch(`${API_BASE}/chat/stream`, {
     method: 'POST',
@@ -75,7 +87,7 @@ export async function* chatStream(
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
-    body: JSON.stringify(buildChatBody(conversationId, message)),
+    body: JSON.stringify(buildChatBody(conversationId, message, docGroups)),
   });
 
   if (!response.ok || !response.body) {
@@ -145,11 +157,12 @@ export async function* chatStream(
 
 // Document API functions
 export async function uploadDocuments(conversationId: string, files: File[]): Promise<any> {
+  const userId = getOrCreateUserId();
   const form = new FormData();
   for (const file of files) form.append('files', file, file.name);
 
   const query = new URLSearchParams({
-    user_id: conversationId,
+    user_id: userId,
     session_id: conversationId,
   });
 
@@ -166,10 +179,12 @@ export async function uploadDocuments(conversationId: string, files: File[]): Pr
   return await parseJsonOrThrow(res);
 }
 
-export async function getDocuments(conversationId: string): Promise<Document[]> {
+export async function getDocuments(userId: string, scope: 'session' | 'user' = 'user'): Promise<Document[]> {
+  const userId = getOrCreateUserId();
   const query = new URLSearchParams({
-    user_id: conversationId,
+    user_id: userId,
     session_id: conversationId,
+    scope,
   });
 
   const res = await fetch(`${API_BASE}/docs?${query.toString()}`);
@@ -203,8 +218,9 @@ export async function deleteDocument(docId: string): Promise<any> {
 }
 
 export async function reindexDocuments(conversationId: string): Promise<any> {
+  const userId = getOrCreateUserId();
   const query = new URLSearchParams({
-    user_id: conversationId,
+    user_id: userId,
     session_id: conversationId,
   });
 

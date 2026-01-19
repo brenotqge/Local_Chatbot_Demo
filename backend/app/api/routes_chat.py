@@ -66,6 +66,7 @@ async def chat(
         session_id=request.session_id,
         history=[turn.dict() for turn in request.history] if request.history else [],
         use_rag=True if request.use_rag is True else None,  # ignore False
+        doc_groups=getattr(request, "doc_groups", None),
     )
 
     replies = response.get("replies", []) or []
@@ -97,6 +98,7 @@ async def chat_stream(
         session_id=request.session_id,
         history=[turn.dict() for turn in request.history] if request.history else [],
         use_rag=True if request.use_rag is True else None,  # ignore False
+        doc_groups=getattr(request, "doc_groups", None),
     )
 
     replies = response.get("replies", []) or []

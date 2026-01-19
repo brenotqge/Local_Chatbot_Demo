@@ -35,6 +35,7 @@ const App: React.FC = () => {
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [showDrawer, setShowDrawer] = useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
   const [filter, setFilter] = useState<string>('');
   const { addToast } = useToast();
 
@@ -70,8 +71,19 @@ const App: React.FC = () => {
 
   const currentConversation = conversations.find((c) => c.id === selectedId);
 
+  const cloneConversation = (c: Conversation): Conversation => ({
+  ...c,
+  messages: c.messages.map((m) => ({
+    ...m,
+    sources: m.sources ? [...m.sources] : undefined,
+  })),
+  documents: c.documents.map((d) => ({ ...d })),
+  });
+
   const updateConversation = (id: string, updater: (c: Conversation) => Conversation) => {
-    setConversations((prev) => prev.map((c) => (c.id === id ? updater({ ...c }) : c)));
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? updater(cloneConversation(c)) : c)),
+    );
   };
 
   const handleCreate = () => {
@@ -102,6 +114,17 @@ const App: React.FC = () => {
   const handleRename = (id: string, newTitle: string) => {
     updateConversation(id, (c) => {
       c.title = newTitle;
+      c.updatedAt = new Date().toISOString();
+      return c;
+    });
+  };
+
+  const handleToggleSelectedDoc = (docId: string, selected: boolean) => {
+    if (!currentConversation) return;
+    const convId = currentConversation.id;
+
+    updateConversation(convId, (c) => {
+      c.documents = c.documents.map((d) => (d.id === docId ? { ...d, selected } : d));
       c.updatedAt = new Date().toISOString();
       return c;
     });
@@ -139,6 +162,10 @@ const App: React.FC = () => {
 
     const convId = currentConversation.id;
 
+    const docGroups = (currentConversation.documents ?? [])
+      .filter((d) => !!d.selected)
+      .map((d) => d.id);
+
     const userMsg: Message = {
       id: generateId(),
       role: 'user',
@@ -159,7 +186,7 @@ const App: React.FC = () => {
     setIsStreaming(true);
 
     try {
-      const generator = chatStream(convId, messageText);
+      const generator = chatStream(convId, messageText, docGroups);
 
       let done = false;
       let collected = '';
@@ -191,7 +218,7 @@ const App: React.FC = () => {
       updateAssistantMessage(convId, assistantId, collected, sources);
     } catch (err) {
       try {
-        const resp = await chat(convId, messageText);
+        const resp = await chat(convId, messageText, docGroups);
         updateAssistantMessage(convId, assistantId, resp.answer, resp.sources);
       } catch (err2) {
         removeMessage(convId, assistantId);
@@ -209,10 +236,25 @@ const App: React.FC = () => {
     }
   };
 
+
+  const mergeDocsPreservingSelection = (prevDocs: any[], freshDocs: any[]) => {
+    const selectedMap = new Map<string, boolean>();
+    for (const d of prevDocs || []) selectedMap.set(d.id, !!d.selected);
+
+    return (freshDocs || []).map((d) => ({
+      ...d,
+      // keep previous selection if present; default to selected if new
+      selected: selectedMap.has(d.id) ? selectedMap.get(d.id) : true,
+    }));
+  };
+
+
+
   const handleUpload = async (files: FileList) => {
     if (!currentConversation) return;
     const convId = currentConversation.id;
 
+    setIsUploading(true);
     try {
       const resp = await uploadDocuments(convId, Array.from(files));
       const indexed = typeof resp?.docs_indexed === 'number' ? resp.docs_indexed : null;
@@ -220,13 +262,16 @@ const App: React.FC = () => {
 
       const docs = await getDocuments(convId);
       updateConversation(convId, (c) => {
-        c.documents = docs;
+        c.documents = mergeDocsPreservingSelection(c.documents, docs);
         return c;
       });
     } catch (err) {
       addToast(`Document upload failed: ${String(err)}`);
+    } finally {
+      setIsUploading(false);
     }
   };
+
 
   const handleDeleteDocument = async (docId: string) => {
     if (!currentConversation) return;
@@ -238,7 +283,7 @@ const App: React.FC = () => {
 
       const docs = await getDocuments(convId);
       updateConversation(convId, (c) => {
-        c.documents = docs;
+        c.documents = mergeDocsPreservingSelection(c.documents, docs);
         return c;
       });
     } catch (err) {
@@ -262,7 +307,7 @@ const App: React.FC = () => {
       setTimeout(async () => {
         const docs = await getDocuments(convId);
         updateConversation(convId, (c) => {
-          c.documents = docs;
+          c.documents = mergeDocsPreservingSelection(c.documents, docs);
           return c;
         });
       }, 2000);
@@ -279,13 +324,16 @@ const App: React.FC = () => {
       const convId = currentConversation.id;
       getDocuments(convId).then((docs) => {
         updateConversation(convId, (c) => {
-          c.documents = docs;
+          c.documents = mergeDocsPreservingSelection(c.documents, docs);
           return c;
         });
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showDrawer]);
+
+  const docs = currentConversation?.documents ?? [];
+  const isIndexing = docs.some((d) => d.status === 'pending');
 
   return (
     <div className="flex h-screen">
@@ -309,7 +357,10 @@ const App: React.FC = () => {
         <Composer
           onSend={handleSend}
           onUpload={handleUpload}
-          disabled={!backendOnline || isStreaming || !currentConversation}
+          disabled={!backendOnline || isStreaming}
+          documents={docs}
+          isUploading={isUploading}
+          isIndexing={!isUploading && isIndexing}
         />
       </div>
       {currentConversation && (
@@ -320,8 +371,10 @@ const App: React.FC = () => {
           onUpload={handleUpload}
           onDelete={handleDeleteDocument}
           onReindex={handleReindex}
+          onToggleSelected={handleToggleSelectedDoc}
           disabled={!backendOnline || isStreaming}
         />
+
       )}
     </div>
   );

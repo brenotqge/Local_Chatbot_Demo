@@ -25,6 +25,10 @@ class ChatRequest(BaseModel):
     history: Optional[List[ChatTurn]] = Field(
         None, description="List of previous chat turns"
     )
+    doc_groups: Optional[List[str]] = Field(
+    None,
+    description="Optional list of doc group IDs to use as context. If provided as an empty list, disables RAG for this request.",
+    )
 
 
 class ChatResponse(BaseModel):

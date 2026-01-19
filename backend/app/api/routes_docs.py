@@ -48,6 +48,10 @@ def _filters_for_session(session_id: str, user_id: Optional[str] = None) -> Dict
     return {"operator": "AND", "conditions": cond}
 
 
+def _filters_for_user(user_id: str) -> Dict[str, Any]:
+    return {"operator": "AND", "conditions": [{"field": "meta.user_id", "operator": "==", "value": user_id}]}
+
+
 def _doc_to_item(doc: Any) -> DocItem:
     meta = getattr(doc, "meta", None) or {}
     doc_id = getattr(doc, "id", "") or ""
@@ -78,6 +82,7 @@ def _pick_method(obj: Any, names: List[str]):
 async def list_docs(
     session_id: str = Query(...),
     user_id: Optional[str] = Query(None),
+    scope: str = Query("session", pattern="^(session|user)$"),
     doc_service: DocumentService = Depends(get_doc_service),
 ):
     """
@@ -92,7 +97,12 @@ async def list_docs(
         if not hasattr(document_store, "filter_documents"):
             raise RuntimeError("document_store has no filter_documents()")
 
-        filters = _filters_for_session(session_id=session_id, user_id=user_id)
+        if scope == "user":
+            if not user_id:
+                raise HTTPException(status_code=400, detail="user_id is required for scope=user")
+            filters = _filters_for_user(user_id=user_id)
+        else:
+            filters = _filters_for_session(session_id=session_id, user_id=user_id)
         docs = document_store.filter_documents(filters=filters) or []
         docs = docs[:2000]
 
@@ -102,20 +112,25 @@ async def list_docs(
         groups: Dict[str, List[Any]] = {}
         for d in docs:
             meta = getattr(d, "meta", None) or {}
-            src = meta.get("source_file") or meta.get("name") or "document"
-            groups.setdefault(str(src), []).append(d)
+            fid = meta.get("file_id")
+            key = str(fid) if fid else f"legacy:{meta.get('source_file') or meta.get('name') or 'document'}"
+            groups.setdefault(key, []).append(d)
 
         items: List[DocItem] = []
         for src_name, chunk_docs in sorted(groups.items(), key=lambda x: x[0].lower()):
             chunk_count = len(chunk_docs)
-            display_name = f"{src_name} ({chunk_count} chunks)" if chunk_count > 1 else src_name
+            # Determine display name from meta
+            sample_meta = getattr(chunk_docs[0], "meta", None) or {}
+            file_name = sample_meta.get("file_name") or sample_meta.get("source_file") or src_name
+            display_name = f"{file_name} ({chunk_count} chunks)" if chunk_count > 1 else str(file_name)
 
-            # Group id encodes session/user + filename (URL-safe)
-            gid = f"group:{session_id}:{user_id or ''}:{_b64(src_name)}"
+            # Prefer returning stable file_id as id
+            file_id = sample_meta.get("file_id")
+            returned_id = str(file_id) if file_id else f"legacy:{file_name}"
 
             items.append(
                 DocItem(
-                    id=gid,
+                    id=returned_id,
                     name=display_name,
                     session_id=session_id,
                     user_id=user_id,
@@ -215,6 +230,25 @@ async def delete_doc(
             docs = document_store.filter_documents(filters=filters) or []
             ids = [getattr(d, "id", None) for d in docs]
             ids = [str(x) for x in ids if x]
+
+            if ids:
+                await _maybe_await(document_store.delete_documents(ids))
+            return DeleteResponse(ok=True, deleted=len(ids))
+        
+
+        elif not doc_id.startswith("legacy:"):
+            if document_store is None or not hasattr(document_store, "filter_documents") or not hasattr(document_store, "delete_documents"):
+                raise RuntimeError("document_store missing filter_documents/delete_documents")
+
+            # Preferred mode: doc_id is file_id
+            filters = {
+                "operator": "AND",
+                "conditions": [
+                    {"field": "meta.file_id", "operator": "==", "value": doc_id},
+                ],
+            }
+            docs = document_store.filter_documents(filters=filters) or []
+            ids = [str(getattr(d, "id", "")) for d in docs if getattr(d, "id", None)]
 
             if ids:
                 await _maybe_await(document_store.delete_documents(ids))

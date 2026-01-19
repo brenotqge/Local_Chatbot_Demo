@@ -1,6 +1,7 @@
 import { Conversation } from '../types';
 
 const STORAGE_KEY = 'conversations';
+const USER_ID_KEY = 'local_user_id';
 
 export function loadConversations(): Conversation[] {
   if (typeof localStorage === 'undefined') {
@@ -26,4 +27,16 @@ export function generateId(): string {
     return (crypto as any).randomUUID();
   }
   return Math.random().toString(36).substring(2) + Date.now().toString(36);
+}
+
+export function getOrCreateUserId(): string {
+  if (typeof localStorage === 'undefined') {
+    // SSR fallback; still return something deterministic-ish
+    return generateId();
+  }
+  const existing = localStorage.getItem(USER_ID_KEY);
+  if (existing && existing.trim()) return existing;
+  const id = generateId();
+  localStorage.setItem(USER_ID_KEY, id);
+  return id;
 }

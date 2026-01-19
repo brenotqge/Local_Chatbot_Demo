@@ -78,24 +78,24 @@ const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
+    
     <div className="flex flex-col w-64 bg-primary border-r border-gray-200 h-screen overflow-y-auto">
-      <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-        <span className="font-semibold text-lg">Chatbot</span>
+      <div className="p-4">
         <button
           onClick={onCreate}
-          className="ml-2 rounded-full bg-gray-300 hover:bg-gray-400 text-gray-800 w-8 h-8 flex items-center justify-center"
-          title="New conversation"
+          className="w-full rounded-xl bg-gray-900 text-white py-2 text-sm font-medium hover:bg-gray-800"
+          title="New chat"
         >
-          +
+          New Chat
         </button>
       </div>
-      <div className="p-4">
+      <div className="p-4"> 
         <input
           type="text"
           value={filter}
           onChange={(e) => onFilterChange(e.target.value)}
           placeholder="Search conversations…"
-          className="w-full px-3 py-2 border border-gray-300 rounded text-sm"
+          className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white"
         />
       </div>
       <nav className="flex-1 overflow-y-auto">
