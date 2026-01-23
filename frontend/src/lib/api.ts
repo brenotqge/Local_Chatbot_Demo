@@ -179,7 +179,7 @@ export async function uploadDocuments(conversationId: string, files: File[]): Pr
   return await parseJsonOrThrow(res);
 }
 
-export async function getDocuments(userId: string, scope: 'session' | 'user' = 'user'): Promise<Document[]> {
+export async function getDocuments(conversationId: string, scope: 'session' | 'user' = 'user'): Promise<Document[]> {
   const userId = getOrCreateUserId();
   const query = new URLSearchParams({
     user_id: userId,

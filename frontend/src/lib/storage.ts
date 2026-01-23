@@ -40,3 +40,27 @@ export function getOrCreateUserId(): string {
   localStorage.setItem(USER_ID_KEY, id);
   return id;
 }
+
+export type DocGroup = {
+  id: string;
+  name: string;
+  docIds: string[];
+  collapsed: boolean;
+};
+
+const GROUPS_KEY_PREFIX = 'doc_groups_v1:'; // + userId
+
+export function loadDocGroups(userId: string): DocGroup[] {
+  try {
+    const raw = localStorage.getItem(GROUPS_KEY_PREFIX + userId);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDocGroups(userId: string, groups: DocGroup[]) {
+  localStorage.setItem(GROUPS_KEY_PREFIX + userId, JSON.stringify(groups));
+}

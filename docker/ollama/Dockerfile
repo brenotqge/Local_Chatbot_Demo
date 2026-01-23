@@ -1,4 +1,4 @@
-FROM ollama/ollama:latest
+FROM ollama/ollama
 
 # Copy entrypoint script into the image.
 COPY ollama-entrypoint.sh /usr/local/bin/ollama-entrypoint.sh

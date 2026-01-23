@@ -1,6 +1,23 @@
 services:
+  #ollama:
+#    profiles: ["local-ollama"]
+#    build:
+#      context: ./docker/ollama
+#    volumes:
+#      - ollama-data:/root/.ollama
+#    environment:
+#      - OLLAMA_REQUIRED_MODELS=${GENERATION_MODEL:-llama3.2:3b},${EMBEDDING_MODEL:-embeddinggemma:300m}
+#      - NO_PROXY=localhost,127.0.0.1,::1,ollama,qdrant
+#      - no_proxy=localhost,127.0.0.1,::1,ollama,qdrant
+#      - HTTP_PROXY=
+#      - HTTPS_PROXY=
+#      - http_proxy=
+#      - https_proxy=
+#    ports:
+#      - "11434:11434"
+
   ollama:
-    # Build the custom Ollama image with entrypoint that pulls required models.
+     #Build the custom Ollama image with entrypoint that pulls required models.
     build:
       context: ./docker/ollama
     container_name: ollama
@@ -17,6 +34,8 @@ services:
       - https_proxy=
     ports:
       - "11434:11434"
+
+    
 
   qdrant:
     image: qdrant/qdrant:latest
@@ -50,6 +69,8 @@ services:
     environment:
       # Pass through model configuration so the backend knows which models to use
       - OLLAMA_BASE_URL=http://ollama:11434
+      #- OLLAMA_BASE_URL=http://host.docker.internal:11434
+      #- OLLAMA_HOST=http://host.docker.internal:11434 #only for gpu test with ollama in windows
       - GENERATION_MODEL=${GENERATION_MODEL:-llama3.2:3b}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-embeddinggemma:300m}
       - QDRANT_HOST=qdrant
@@ -58,6 +79,8 @@ services:
       - RAG_TOP_K=5
       - NO_PROXY=localhost,127.0.0.1,::1,ollama,qdrant
       - no_proxy=localhost,127.0.0.1,::1,ollama,qdrant
+      #- NO_PROXY=localhost,127.0.0.1,::1,ollama,qdrant,host.docker.internal
+      #- no_proxy=localhost,127.0.0.1,::1,ollama,qdrant,host.docker.internal
       - HTTP_PROXY=
       - HTTPS_PROXY=
       - http_proxy=
