@@ -36,3 +36,35 @@ class ChatResponse(BaseModel):
     answer: str = Field(..., description="Assistant's reply to the user")
     sources: List[Any] = Field([], description="List of source documents used")
     spans: List[Any] = Field([], description="List of answer spans from ExtractiveReader")
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class UserMe(BaseModel):
+    id: str
+    email: str
+    display_name: Optional[str] = None
+
+from datetime import datetime
+
+class SessionSummary(BaseModel):
+    session_id: str
+    title: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+class MessageOut(BaseModel):
+    id: int
+    role: str
+    content: str
+    created_at: datetime
+
+class UpdateSessionRequest(BaseModel):
+    title: str

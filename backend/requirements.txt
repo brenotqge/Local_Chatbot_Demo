@@ -16,3 +16,8 @@ openpyxl
 tabulate
 pandas
 nltk
+sqlmodel
+sqlalchemy
+alembic
+python-jose[cryptography]
+passlib[bcrypt]

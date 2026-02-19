@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import inspect
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from app.auth.deps import get_current_user
+from app.models.db_models import User
 
 from app.core.logging import get_logger
 from app.services.doc_service import DocumentService
-
-import base64
+from app.db.session import get_db_session
+from app.models.db_models import FileRecord, IngestionEvent, utcnow
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -25,6 +28,7 @@ class DocItem(BaseModel):
     name: str
     session_id: Optional[str] = None
     user_id: Optional[str] = None
+    status: Optional[str] = None  # indexed/indexing/failed/deleted/uploaded
 
 
 class UploadResponse(BaseModel):
@@ -41,99 +45,101 @@ class ReindexResponse(BaseModel):
     ok: bool = True
 
 
-def _filters_for_session(session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
-    cond = [{"field": "meta.session_id", "operator": "==", "value": session_id}]
-    if user_id:
-        cond.append({"field": "meta.user_id", "operator": "==", "value": user_id})
-    return {"operator": "AND", "conditions": cond}
+def _filters_for_session(session_id: str, user_id: str) -> Dict[str, Any]:
+    return {
+        "operator": "AND",
+        "conditions": [
+            {"field": "meta.session_id", "operator": "==", "value": session_id},
+            {"field": "meta.user_id", "operator": "==", "value": user_id},
+        ],
+    }
 
 
 def _filters_for_user(user_id: str) -> Dict[str, Any]:
-    return {"operator": "AND", "conditions": [{"field": "meta.user_id", "operator": "==", "value": user_id}]}
-
-
-def _doc_to_item(doc: Any) -> DocItem:
-    meta = getattr(doc, "meta", None) or {}
-    doc_id = getattr(doc, "id", "") or ""
-    name = meta.get("source_file") or meta.get("name") or doc_id or "document"
-    return DocItem(
-        id=str(doc_id),
-        name=str(name),
-        session_id=meta.get("session_id"),
-        user_id=meta.get("user_id"),
-    )
-
-
-async def _maybe_await(value):
-    if inspect.isawaitable(value):
-        return await value
-    return value
-
-
-def _pick_method(obj: Any, names: List[str]):
-    for n in names:
-        fn = getattr(obj, n, None)
-        if callable(fn):
-            return fn
-    return None
+    return {
+        "operator": "AND",
+        "conditions": [{"field": "meta.user_id", "operator": "==", "value": user_id}],
+    }
 
 
 @router.get("/docs", response_model=List[DocItem])
 async def list_docs(
     session_id: str = Query(...),
-    user_id: Optional[str] = Query(None),
-    scope: str = Query("session", pattern="^(session|user)$"),
+    scope: str = Query("user", pattern="^(session|user)$"),
     doc_service: DocumentService = Depends(get_doc_service),
+    db: Session = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
 ):
     """
-    Returns one DocItem per uploaded file, even if it was split into many chunks.
-    We group chunks by meta.source_file.
+    behavior:
+    - Prefer DB as source-of-truth (one item per uploaded file)
+    - Fallback to Qdrant grouping if DB is empty (legacy sessions)
     """
     try:
+        # ---- 1) DB-first listing ----
+        q = select(FileRecord).where(FileRecord.user_id == current_user.id)
+
+        if scope == "session":
+            q = q.where(FileRecord.session_id == session_id)
+
+        # don't show deleted files in the UI library by default
+        q = q.where(FileRecord.status != "deleted")
+
+        q = q.order_by(FileRecord.created_at.desc())
+        rows = db.exec(q).all()
+
+        if rows:
+            return [
+                DocItem(
+                    id=r.file_id,           # stable id: file_id
+                    name=r.file_name,
+                    session_id=r.session_id,
+                    user_id=r.user_id,
+                    status=r.status,
+                )
+                for r in rows
+            ]
+
+        # ---- 2) Fallback: legacy mode based on Qdrant ----
         document_store = getattr(doc_service, "document_store", None)
-        if document_store is None:
-            raise RuntimeError("doc_service has no document_store")
+        if document_store is None or not hasattr(document_store, "filter_documents"):
+            return []
 
-        if not hasattr(document_store, "filter_documents"):
-            raise RuntimeError("document_store has no filter_documents()")
-
-        if scope == "user":
-            if not user_id:
-                raise HTTPException(status_code=400, detail="user_id is required for scope=user")
-            filters = _filters_for_user(user_id=user_id)
+        if scope == "session":
+            filters = _filters_for_session(session_id=session_id, user_id=current_user.id)
         else:
-            filters = _filters_for_session(session_id=session_id, user_id=user_id)
-        docs = document_store.filter_documents(filters=filters) or []
-        docs = docs[:2000]
+            filters = _filters_for_user(user_id=current_user.id)
 
-        def _b64(s: str) -> str:
-            return base64.urlsafe_b64encode(s.encode("utf-8")).decode("ascii").rstrip("=")
+        try:
+            docs = document_store.filter_documents(filters=filters) or []
+        except TypeError:
+            # some versions accept positional
+            docs = document_store.filter_documents(filters) or []
+
+        docs = docs[:2000]
 
         groups: Dict[str, List[Any]] = {}
         for d in docs:
             meta = getattr(d, "meta", None) or {}
             fid = meta.get("file_id")
+            # legacy key if file_id missing
             key = str(fid) if fid else f"legacy:{meta.get('source_file') or meta.get('name') or 'document'}"
             groups.setdefault(key, []).append(d)
 
         items: List[DocItem] = []
-        for src_name, chunk_docs in sorted(groups.items(), key=lambda x: x[0].lower()):
-            chunk_count = len(chunk_docs)
-            # Determine display name from meta
+        for key, chunk_docs in sorted(groups.items(), key=lambda x: x[0].lower()):
             sample_meta = getattr(chunk_docs[0], "meta", None) or {}
-            file_name = sample_meta.get("file_name") or sample_meta.get("source_file") or src_name
-            display_name = f"{file_name} ({chunk_count} chunks)" if chunk_count > 1 else str(file_name)
-
-            # Prefer returning stable file_id as id
+            file_name = sample_meta.get("file_name") or sample_meta.get("source_file") or key
             file_id = sample_meta.get("file_id")
-            returned_id = str(file_id) if file_id else f"legacy:{file_name}"
+            returned_id = str(file_id) if file_id else str(key)
 
             items.append(
                 DocItem(
                     id=returned_id,
-                    name=display_name,
-                    session_id=session_id,
-                    user_id=user_id,
+                    name=str(file_name),
+                    session_id=sample_meta.get("session_id") or session_id,
+                    user_id=sample_meta.get("user_id") or current_user.id,
+                    status="indexed",  # best guess for legacy
                 )
             )
 
@@ -142,161 +148,174 @@ async def list_docs(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[DOCS] list_docs failed session_id=%s user_id=%s err=%r", session_id, user_id, e)
+        logger.exception(
+            "[DOCS] list_docs failed session_id=%s user_id=%s err=%r",
+            session_id,
+            current_user.id,
+            e,
+        )
         raise HTTPException(status_code=500, detail="Failed to list documents")
-
 
 
 @router.post("/docs/upload", response_model=UploadResponse)
 async def upload_docs(
     session_id: str = Query(...),
-    user_id: str = Query(...),
     files: List[UploadFile] = File(...),
     doc_service: DocumentService = Depends(get_doc_service),
+    db: Session = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Multipart upload endpoint expected by frontend:
       - field name: files
-      - query params: user_id, session_id
+      - query params: session_id
     """
     try:
         if not files:
             raise HTTPException(status_code=400, detail="No files provided")
 
-        # Try common service method names (keeps this route resilient to refactors)
-        index_fn = _pick_method(doc_service, ["index_files", "index", "ingest", "upload_and_index", "handle_upload"])
-        if index_fn is None:
-            raise RuntimeError("DocumentService has no indexing method (expected index_files/index/ingest/...)")
-
-        # Call with the most likely signature first; fallback if needed.
-        try:
-            result = await _maybe_await(index_fn(files=files, user_id=user_id, session_id=session_id))
-        except TypeError:
-            # some implementations use positional args or different kw names
-            result = await _maybe_await(index_fn(files, user_id, session_id))
+        # IMPORTANT: user_id comes from token
+        result = await doc_service.index_files(
+            files=files,
+            user_id=current_user.id,
+            session_id=session_id,
+            db=db,
+        )
 
         docs_indexed = 0
         if isinstance(result, dict):
-            # try a few likely keys
-            for k in ("docs_indexed", "chunks_indexed", "docs_written", "chunks_written"):
-                v = result.get(k)
-                if isinstance(v, int):
-                    docs_indexed = v
-                    break
-        elif isinstance(result, int):
-            docs_indexed = result
+            v = result.get("docs_written")
+            if isinstance(v, int):
+                docs_indexed = v
 
         return UploadResponse(ok=True, docs_indexed=int(docs_indexed))
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[DOCS] upload failed session_id=%s user_id=%s err=%r", session_id, user_id, e)
+        logger.exception(
+            "[DOCS] upload failed session_id=%s user_id=%s err=%r",
+            session_id,
+            current_user.id,
+            e,
+        )
         raise HTTPException(status_code=500, detail="Failed to upload documents")
 
 
 @router.delete("/docs/{doc_id}", response_model=DeleteResponse)
 async def delete_doc(
     doc_id: str,
+    # keep session_id optional; can help diagnostics but not required for delete
+    session_id: Optional[str] = Query(None),
     doc_service: DocumentService = Depends(get_doc_service),
+    db: Session = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
 ):
     """
-    Supports deleting either:
-    - a single chunk doc by its real doc_id
-    - a grouped file id created by /docs (group:session:user:b64filename)
+    Supports deleting:
+    - If doc_id is a file_id: delete all chunks with meta.file_id == doc_id
+    - Otherwise: delete a single chunk doc by its real doc id (legacy)
     """
     try:
         document_store = getattr(doc_service, "document_store", None)
+        if (
+            document_store is None
+            or not hasattr(document_store, "filter_documents")
+            or not hasattr(document_store, "delete_documents")
+        ):
+            raise RuntimeError("document_store missing filter_documents/delete_documents")
 
-        def _b64d(s: str) -> str:
-            pad = "=" * ((4 - (len(s) % 4)) % 4)
-            return base64.urlsafe_b64decode((s + pad).encode("ascii")).decode("utf-8")
+        # Preferred: doc_id == file_id; only allow delete if it belongs to current user
+        rec = db.exec(
+            select(FileRecord).where(
+                FileRecord.file_id == doc_id,
+                FileRecord.user_id == current_user.id,
+            )
+        ).first()
 
-        # Group delete: remove all chunks for that source_file within that session/user
-        if doc_id.startswith("group:"):
-            parts = doc_id.split(":", 3)
-            if len(parts) != 4:
-                raise HTTPException(status_code=400, detail="Invalid group id")
+        deleted = 0
 
-            _, session_id, user_id, b64name = parts
-            source_file = _b64d(b64name)
-
-            if document_store is None or not hasattr(document_store, "filter_documents") or not hasattr(document_store, "delete_documents"):
-                raise RuntimeError("document_store missing filter_documents/delete_documents")
-
-            filters = _filters_for_session(session_id=session_id, user_id=(user_id or None))
-            filters["conditions"].append({"field": "meta.source_file", "operator": "==", "value": source_file})
-
-            docs = document_store.filter_documents(filters=filters) or []
-            ids = [getattr(d, "id", None) for d in docs]
-            ids = [str(x) for x in ids if x]
-
-            if ids:
-                await _maybe_await(document_store.delete_documents(ids))
-            return DeleteResponse(ok=True, deleted=len(ids))
-        
-
-        elif not doc_id.startswith("legacy:"):
-            if document_store is None or not hasattr(document_store, "filter_documents") or not hasattr(document_store, "delete_documents"):
-                raise RuntimeError("document_store missing filter_documents/delete_documents")
-
-            # Preferred mode: doc_id is file_id
+        # If we have a DB record for that file_id, delete all qdrant chunks by meta.file_id
+        if rec:
             filters = {
                 "operator": "AND",
                 "conditions": [
                     {"field": "meta.file_id", "operator": "==", "value": doc_id},
+                    {"field": "meta.user_id", "operator": "==", "value": current_user.id},
                 ],
             }
-            docs = document_store.filter_documents(filters=filters) or []
+
+            try:
+                docs = document_store.filter_documents(filters=filters) or []
+            except TypeError:
+                docs = document_store.filter_documents(filters) or []
+
             ids = [str(getattr(d, "id", "")) for d in docs if getattr(d, "id", None)]
-
             if ids:
-                await _maybe_await(document_store.delete_documents(ids))
-            return DeleteResponse(ok=True, deleted=len(ids))
+                # IMPORTANT: positional call (your haystack version rejects ids= kwarg)
+                document_store.delete_documents(ids)
+                deleted = len(ids)
 
-        # Single doc delete (existing behavior)
-        del_fn = _pick_method(doc_service, ["delete_document", "delete", "remove_document"])
-        if del_fn:
-            result = await _maybe_await(del_fn(doc_id))
-            deleted = int(result) if isinstance(result, int) else 1
+            # Mark deleted in DB even if ids==0 (idempotent)
+            try:
+                rec.status = "deleted"
+                rec.updated_at = utcnow()
+                db.add(rec)
+                db.add(
+                    IngestionEvent(
+                        file_id=rec.file_id,
+                        user_id=rec.user_id,
+                        session_id=rec.session_id,
+                        event_type="deleted",
+                        message="deleted by user",
+                        created_at=utcnow(),
+                    )
+                )
+                db.commit()
+            except Exception as e:
+                db.rollback()
+                logger.exception("[DOCS][DB] failed to mark deleted file_id=%s err=%r", doc_id, e)
+
             return DeleteResponse(ok=True, deleted=deleted)
 
-        if document_store is None or not hasattr(document_store, "delete_documents"):
-            raise RuntimeError("No delete method available (service or store)")
-
-        await _maybe_await(document_store.delete_documents([doc_id]))
+        # Legacy: treat doc_id as a single chunk id (no DB record)
+        # We *attempt* delete; cannot reliably enforce ownership without DB mapping.
+        document_store.delete_documents([doc_id])
         return DeleteResponse(ok=True, deleted=1)
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[DOCS] delete failed doc_id=%s err=%r", doc_id, e)
+        logger.exception(
+            "[DOCS] delete failed doc_id=%s user_id=%s session_id=%s err=%r",
+            doc_id,
+            current_user.id,
+            session_id,
+            e,
+        )
         raise HTTPException(status_code=500, detail="Failed to delete document")
 
 
 @router.post("/docs/reindex", response_model=ReindexResponse)
 async def reindex_docs(
     session_id: str = Query(...),
-    user_id: str = Query(...),
     doc_service: DocumentService = Depends(get_doc_service),
+    current_user: User = Depends(get_current_user),
 ):
     """
-    Trigger a reindex for a session/user. Exact behavior depends on your DocumentService.
+    Trigger a reindex for a session/user.
+    Current DocumentService.reindex_documents is a no-op, so this remains a no-op.
     """
     try:
-        reindex_fn = _pick_method(doc_service, ["reindex", "reindex_session", "reindex_documents"])
-        if reindex_fn is None:
-            raise RuntimeError("DocumentService has no reindex method (expected reindex/reindex_session/...)")
-
-        try:
-            await _maybe_await(reindex_fn(user_id=user_id, session_id=session_id))
-        except TypeError:
-            await _maybe_await(reindex_fn(user_id, session_id))
-
+        doc_service.reindex_documents(user_id=current_user.id, session_id=session_id)
         return ReindexResponse(ok=True)
-
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[DOCS] reindex failed session_id=%s user_id=%s err=%r", session_id, user_id, e)
+        logger.exception(
+            "[DOCS] reindex failed session_id=%s user_id=%s err=%r",
+            session_id,
+            current_user.id,
+            e,
+        )
         raise HTTPException(status_code=500, detail="Failed to reindex documents")

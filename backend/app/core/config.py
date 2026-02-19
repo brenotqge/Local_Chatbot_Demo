@@ -46,3 +46,12 @@ PREPROCESSOR_REMOVE_EMPTY_LINES: bool = os.getenv(
 # this value can be used. The default is "cpu". To enable GPU, set
 # DEVICE=cuda and uncomment the corresponding lines in pipelines.py.
 DEVICE: str = os.getenv("DEVICE", "cpu")
+
+# === Database ===
+DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./data/app.db")
+DB_ECHO: bool = os.getenv("DB_ECHO", "false").lower() == "true"
+
+# === Auth ===
+JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "dev_change_me")
+JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
+ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "10080"))  # 7 days

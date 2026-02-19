@@ -66,6 +66,7 @@ services:
     volumes:
       # Mount application source for live reload during development
       - ./backend:/app
+      - ./backend/data:/app/data
     environment:
       # Pass through model configuration so the backend knows which models to use
       - OLLAMA_BASE_URL=http://ollama:11434
@@ -85,6 +86,8 @@ services:
       - HTTPS_PROXY=
       - http_proxy=
       - https_proxy=
+      - PYTHONPATH=/app
+      - DATABASE_URL=sqlite:////app/data/app.db
     depends_on:
       - ollama
       - qdrant

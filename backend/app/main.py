@@ -22,7 +22,8 @@ from .rag.pipelines import (
 )
 from .services.chat_service import ChatService
 from .services.doc_service import DocumentService
-from .api import routes_docs, routes_chat
+from .api import routes_docs, routes_chat, routes_auth
+from app.api.routes_sessions import router as sessions_router
 
 setup_logging()
 logger = logging.getLogger("startup")
@@ -114,7 +115,8 @@ async def startup_event() -> None:
     else:
         app.dependency_overrides[chat_dep] = lambda: chat_service
 
-
+app.include_router(routes_auth.router)
+app.include_router(sessions_router)
 app.include_router(routes_docs.router)
 app.include_router(routes_chat.router)
 
